@@ -73,7 +73,74 @@ void test_three_weeks() {
   expect_near(snap.loss, 6.377884625944159, "loss");
   expect_near(snap.points, 43.2523058897302, "points");
   expect_near(snap.approval, 60.59373553101552, "approval");
-  expect(ls_sandbox_preview(1, 1, 4, &snap) == -1, "week four needs the event catalogue");
+  LsWeekSnap later{};
+  expect(ls_sandbox_preview(1, 1, 16, &later) == 0, "sixteen weeks");
+  expect(later.week == 16, "week 16");
+  expect(later.rng == 70602792u, "rng at week 16");
+  expect_near(later.pi, 3.481053618201803, "inflation at week 16");
+  expect_near(later.fx, 94.88756040047642, "fx at week 16");
+  expect_near(later.loss, 36.457262941562675, "loss at week 16");
+
+  LsWeekSnap year{};
+  expect(ls_sandbox_preview(1, 1, 80, &year) == 0, "eighty weeks");
+  expect(year.rng == 2857627736u, "rng at week 80");
+  expect_near(year.pi, 4.320793737535935, "inflation at week 80");
+  expect_near(year.fx, 82.08637218028942, "fx at week 80");
+  expect_near(year.loss, 296.43715586194804, "loss at week 80");
+}
+
+void test_story_step() {
+  LsStoryRules rules{};
+  rules.start_rate = 0.06;
+  rules.max_rate = 0.3;
+  rules.peg_rate = 1;
+  rules.band = 0.05;
+  rules.reserve_efficiency = 1.5;
+  rules.rate_defence_cap = 0.55;
+  rules.rate_drag_k = 0.12;
+  rules.reserve_pot = 26000;
+  rules.allow_halt = 1;
+  rules.allow_pledge = 1;
+  rules.ends_on_break = 1;
+  rules.equity_floor = 58;
+  rules.contain_target = 0.55;
+  LsStoryState run{};
+  run.day = 1;
+  run.days = 8;
+  run.equity = 100;
+  run.reserves = 26000;
+  run.rate = 0.06;
+  run.rate_high = 0.06;
+  run.spot = 1;
+  run.book = 100;
+  run.credibility = 1;
+  run.drift = 0.13333333333333333;
+  run.wave_scale = 0.9470899865848017;
+  run.shock_scale = 0.9210578692185503;
+  run.esc_norm = 0.6796526001545533;
+  run.escalation = 1.7;
+  run.tempo = 1;
+  LsStoryOrders orders{};
+  uint32_t rng = 1;
+  const int has_phase[] = {1, 0, 1, 1, 0};
+  const double pressure[] = {0.16650618575811385, 0, 0.28245925478041173, 0.3679618967771531, 0};
+  const double shock[] = {0.04162654643952846, 0, 0.060526983167231076, 0.11498809274286033, 0};
+  const double want_pressure[] = {0.1135324253852734, 0.23139878638580214, 0.45282193598847587,
+                                  0.8058907233803845, 0.951204581381018};
+  const double want_equity[] = {96.41035791831807, 97.19701781776595, 91.70351391151792, 82.39852317530949,
+                                82.12726335319489};
+  const double want_book[] = {97.12828633465446, 97.7623006012651, 93.34193798278419, 85.76494703722385,
+                              85.53907323870939};
+  const uint32_t want_rng[] = {1015568748u, 1586005467u, 2165703038u, 3027450565u, 217083232u};
+  for (int i = 0; i < 5; ++i) {
+    ls_story_step(&run, &rules, &orders, has_phase[i], pressure[i], shock[i], &rng);
+    expect_near(run.pressure, want_pressure[i], "story pressure");
+    expect_near(run.equity, want_equity[i], "story equity");
+    expect_near(run.book, want_book[i], "story book");
+    expect(rng == want_rng[i], "story rng");
+  }
+  expect(run.day == 6, "story day");
+  expect(run.peg_broken == 0, "line still held");
 }
 
 }  // namespace
@@ -82,6 +149,7 @@ int main() {
   test_rng();
   test_clock_and_fx();
   test_three_weeks();
+  test_story_step();
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";
     return 1;

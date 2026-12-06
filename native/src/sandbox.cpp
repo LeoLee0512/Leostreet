@@ -60,7 +60,11 @@ struct Game {
   double pressure = 35;
   double loss = 0;
   int low_approval_weeks = 0;
+  int crises = 0;
   bool capital_controls = false;
+  bool macro_cap = false;
+  int cooldown[41]{};
+  int pending_event = -1;
   std::array<Macro, kCountries> countries{};
   std::vector<double> rate_log;
 };
@@ -188,7 +192,8 @@ void step_country(Game& g, int id, World world) {
   m.reserves += kWeek * (-0.3 * p.openness * m.gap);
   m.reserves = std::max(0.0, m.reserves);
 
-  const double credit_target = 6.0 - 3.0 * m.stance + 2.0 * m.bubble - rrr_tight * 4.0;
+  const double cap = mine && g.macro_cap ? 3.0 : 0.0;
+  const double credit_target = 6.0 - 3.0 * m.stance + 2.0 * m.bubble - rrr_tight * 4.0 - cap;
   m.credit += (credit_target - m.credit) * kWeek * 2.0;
   m.bubble += kWeek * (0.12 * ((m.credit - 6.0) / 6.0) - 0.25 * m.bubble * std::max(0.0, m.stance) * 0.5 -
                        0.04 * m.bubble);
@@ -269,8 +274,395 @@ Game create_game(Country player, uint32_t seed) {
   return g;
 }
 
+constexpr int kEvents = 41;
+constexpr bool kCommodity[kCountries] = {false, false, true, false, false, false};
+
+int sick_neighbour(const Game& g) {
+  for (int id = 0; id < kCountries; ++id) {
+    if (id != static_cast<int>(g.player) && g.countries[id].bank < 0.45) return id;
+  }
+  return -1;
+}
+
+void sway(Game& g, double trust, double approval, double pressure, double points) {
+  Macro& m = g.countries[g.player];
+  if (trust != 0.0) m.trust = clamp(m.trust + trust, 0.0, 100.0);
+  if (approval != 0.0) g.approval = clamp(g.approval + approval, 0.0, 100.0);
+  if (pressure != 0.0) g.pressure = clamp(g.pressure + pressure, 0.0, 100.0);
+  if (points != 0.0) g.points = std::max(0.0, g.points + points);
+}
+
+bool roll(Game& g, int index, bool when, double chance, int cooldown) {
+  if (g.cooldown[index] > g.week || !when) return false;
+  if (next_random(g) >= chance) return false;
+  g.cooldown[index] = g.week + cooldown;
+  g.pending_event = index;
+  return true;
+}
+
+void on_fire(Game& g) {
+  Macro& m = g.countries[g.player];
+  switch (g.pending_event) {
+    case 0:
+    case 1:
+      g.crises += 1;
+      break;
+    case 14:
+      for (int id = 0; id < kCountries; ++id) {
+        g.countries[id].supply += 0.5;
+        g.countries[id].demand += kCommodity[id] ? 0.35 : -0.2;
+      }
+      break;
+    case 17:
+      m.deficit += 2.5;
+      break;
+    case 8:
+      m.demand -= 0.25;
+      break;
+    case 18:
+      m.supply -= 0.3;
+      m.demand += 0.2;
+      m.bubble = clamp(m.bubble + 0.1, 0.0, 1.0);
+      break;
+    case 19: {
+      const int big = g.player == Dawei ? Lion : Dawei;
+      g.countries[big].rate += 1.5;
+      if (static_cast<int>(g.player) != big) m.fx -= 3.0 * kProfiles[g.player].openness * 2.0;
+      break;
+    }
+    case 22:
+      for (int id = 0; id < kCountries; ++id) g.countries[id].fx += (next_random(g) - 0.5) * 10.0;
+      break;
+    case 24:
+      for (int id = 0; id < kCountries; ++id) {
+        g.countries[id].pi_e += 0.4;
+        g.countries[id].demand += 0.15;
+      }
+      g.countries[Nordlan].reserves += 4.0;
+      break;
+    case 25:
+      sway(g, 0, 0, 15, 0);
+      break;
+    case 26:
+      m.bank = clamp(m.bank - 0.08, 0.05, 1.0);
+      sway(g, -4, 0, 0, 0);
+      break;
+    case 27:
+      m.demand -= 0.8;
+      m.fx -= 6.0;
+      break;
+    case 28:
+      m.demand -= 0.6;
+      m.deficit += 1.5;
+      m.fx -= 3.0;
+      break;
+    case 30:
+      m.fx -= 4.0;
+      sway(g, -6, 0, 0, 0);
+      break;
+    case 31:
+      m.supply += 0.15;
+      break;
+    case 32:
+      m.supply -= 0.3;
+      break;
+    case 33:
+      m.demand -= 0.3;
+      m.supply += 0.2;
+      break;
+    case 34:
+      sway(g, -6, 0, 0, 0);
+      m.pi_e += 0.3;
+      break;
+    case 35:
+      sway(g, -3, 0, 0, 0);
+      m.fx -= 1.0;
+      break;
+    case 36:
+      m.demand += 0.3;
+      m.supply -= 0.15;
+      break;
+    case 37:
+      m.u += 0.6;
+      m.demand += 0.2;
+      m.supply -= 0.1;
+      break;
+    case 38:
+      m.bubble = clamp(m.bubble + 0.05, 0.0, 1.0);
+      sway(g, -2, 0, 0, 0);
+      break;
+    case 39:
+      m.demand -= 0.5;
+      m.supply += 0.2;
+      break;
+    case 9:
+      m.bank -= 0.15;
+      m.demand -= 0.5;
+      break;
+    case 10:
+      for (int id = 0; id < kCountries; ++id) {
+        g.countries[id].demand -= 2.2;
+        g.countries[id].supply += 0.5;
+      }
+      break;
+    case 11:
+      m.demand -= 0.8;
+      m.supply += 0.8;
+      m.bank -= 0.1;
+      m.deficit += 3.0;
+      break;
+    case 12:
+      m.deficit += 5.0;
+      m.supply += 0.5;
+      m.fx -= 5.0;
+      sway(g, 0, 0, 20, 0);
+      break;
+    case 13:
+      for (int id = 0; id < kCountries; ++id) {
+        g.countries[id].supply += 1.0;
+        g.countries[id].demand -= 0.5;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void resolve_passive(Game& g) {
+  Macro& m = g.countries[g.player];
+  switch (g.pending_event) {
+    case 0:
+      m.bank -= 0.1;
+      m.demand -= 0.6;
+      g.approval -= 12.0;
+      m.trust += 4.0;
+      m.bank = clamp(m.bank, 0.05, 1.0);
+      break;
+    case 1:
+      g.capital_controls = true;
+      m.trust = clamp(m.trust - 6.0, 0.0, 100.0);
+      break;
+    case 2:
+      m.pi_e += 3.0;
+      break;
+    case 3:
+      m.bank -= 0.25;
+      m.demand -= 1.4;
+      m.equity *= 0.75;
+      g.crises += 1;
+      sway(g, 0, -12, 0, 0);
+      m.bank = clamp(m.bank, 0.05, 1.0);
+      break;
+    case 4:
+      g.pressure = clamp(g.pressure - 15.0, 0.0, 100.0);
+      m.trust = clamp(m.trust - 3.0, 0.0, 100.0);
+      g.points = std::max(0.0, g.points - 10.0);
+      break;
+    case 5:
+      m.pi_e += 1.0;
+      sway(g, -8, 0, -15, 0);
+      break;
+    case 6:
+      m.demand -= 0.5;
+      sway(g, 0, 0, 15, 0);
+      break;
+    case 7:
+      m.trust += 4.0;
+      g.pressure += 15.0;
+      m.trust = clamp(m.trust, 0.0, 100.0);
+      g.pressure = clamp(g.pressure, 0.0, 100.0);
+      break;
+    case 8:
+      m.demand -= 0.15;
+      break;
+    case 9:
+      m.bank += 0.1;
+      sway(g, 0, -5, 0, 0);
+      m.bank = clamp(m.bank, 0.05, 1.0);
+      break;
+    case 10:
+      sway(g, 0, -10, 0, 0);
+      break;
+    case 11:
+      m.rate = std::max(0.0, m.rate - 1.0);
+      break;
+    case 12:
+      m.qe += 5.0;
+      m.rate += 1.0;
+      break;
+    case 13:
+      m.rate += 1.0;
+      break;
+    case 14:
+      m.rate = std::max(0.0, m.rate - 0.5);
+      m.pi_e += 0.5;
+      break;
+    case 15:
+      g.approval += 3.0;
+      m.bubble = clamp(m.bubble + 0.05, 0.0, 1.0);
+      break;
+    case 16:
+      m.pi_e -= 0.2;
+      break;
+    case 17:
+      m.qe += 5.0;
+      m.debt -= 5.0;
+      m.pi_e += 1.0;
+      m.trust = clamp(m.trust - 10.0, 0.0, 100.0);
+      break;
+    case 18:
+      m.rate += 0.25;
+      m.bubble = clamp(m.bubble - 0.08, 0.0, 1.0);
+      break;
+    case 19:
+      if (m.reserves >= 2.0) {
+        m.reserves -= 2.0;
+        m.fx += 3.0;
+      }
+      break;
+    case 20:
+      m.demand -= 0.4;
+      sway(g, 2, 0, 0, 0);
+      break;
+    case 21:
+      m.bank -= 0.2;
+      m.equity *= 0.85;
+      g.crises += 1;
+      m.bank = clamp(m.bank, 0.05, 1.0);
+      break;
+    case 22:
+      m.reserves = std::max(0.0, m.reserves - 3.0);
+      m.fx = 100.0;
+      sway(g, 2, 0, 0, 0);
+      break;
+    case 23:
+      m.bubble = clamp(m.bubble + 0.08, 0.0, 1.0);
+      break;
+    case 24:
+      sway(g, 0, 3, 0, 0);
+      break;
+    case 25:
+      sway(g, 3, 0, 5, 0);
+      break;
+    case 26:
+      sway(g, 0, -3, 0, 0);
+      break;
+    case 27:
+      m.reserves = std::max(0.0, m.reserves - 2.0);
+      m.fx += 3.0;
+      break;
+    case 28:
+      m.reserves = std::max(0.0, m.reserves - 1.0);
+      break;
+    case 29:
+      m.pi_e += 1.5;
+      break;
+    case 30:
+      m.reserves = std::max(0.0, m.reserves - 2.0);
+      m.bank = clamp(m.bank + 0.05, 0.05, 1.0);
+      break;
+    case 31:
+      m.pi_e += 0.5;
+      break;
+    case 32:
+      m.rate = std::max(0.0, m.rate - 0.25);
+      break;
+    case 33:
+      m.bank = clamp(m.bank - 0.08, 0.05, 1.0);
+      break;
+    case 34:
+      if (next_random(g) < 0.5) sway(g, -10, 0, 0, 0);
+      break;
+    case 36:
+      m.rate += 0.25;
+      m.bubble = clamp(m.bubble - 0.04, 0.0, 1.0);
+      break;
+    case 37:
+      m.rate = std::max(0.0, m.rate - 0.25);
+      break;
+    case 38:
+      m.bubble = clamp(m.bubble + 0.05, 0.0, 1.0);
+      break;
+    case 39:
+      break;
+    case 40:
+      break;
+    default:
+      break;
+  }
+  g.pending_event = -1;
+}
+
+void consider_events(Game& g) {
+  if (g.week < 4 || g.pending_event >= 0) return;
+  const Macro& m = g.countries[g.player];
+  const Profile& p = kProfiles[g.player];
+  const double risk = risk_premium(g, static_cast<int>(g.player));
+  const bool election_year = (g.week / 52) % 4 == 3;
+  const bool checks[kEvents] = {
+      m.bank < 0.5,
+      m.fx_yoy < -20.0 || (risk > 1.6 && m.reserves < 6.0),
+      m.pi > 22.0,
+      m.bank < 0.62 && g.crises >= 1,
+      g.pressure >= 80.0,
+      m.pi > p.pi_star + 6.0,
+      m.debt > 105.0 && risk > 1.0,
+      g.week % 208 == 170,
+      sick_neighbour(g) >= 0,
+      true, true, true, true, true,
+      true,
+      m.bubble > 0.6,
+      m.pi < 0.3,
+      g.pressure > 55.0 || election_year,
+      true, true,
+      m.fx > 112.0,
+      m.bubble > 0.4,
+      static_cast<int>(g.player) != Dawei,
+      m.bubble > 0.3,
+      true,
+      true, true, true, true,
+      m.pi > 5.0 && static_cast<int>(g.player) == Ramona,
+      true,
+      m.pi > p.pi_star + 1.0,
+      true, true, true, true, true, true, true, true, true,
+  };
+  constexpr double chances[] = {
+      1, 0.3, 0.4, 0.1, 0.25, 0.2, 0.12, 1, 0.4,
+      0.0003, 0.0003, 0.0003, 0.0003, 0.0003,
+      0.004, 0.05, 0.1, 0.008, 0.003, 0.004,
+      0.08, 0.006, 0.0015, 0.004, 0.0015,
+      0.004, 0.004, 0.004, 0.005, 0.006, 0.004,
+      0.006, 0.004, 0.003, 0.003, 0.004, 0.003, 0.002, 0.003, 0.002, 0.003,
+  };
+  constexpr int cooldowns[] = {
+      20, 26, 52, 156, 20, 104, 78, 100, 40,
+      9999, 9999, 9999, 9999, 9999,
+      104, 52, 52, 104, 156, 104,
+      156, 156, 400, 208, 400,
+      156, 208, 156, 104, 156, 208,
+      78, 104, 156, 208, 78, 208, 208, 208, 208, 156,
+  };
+  constexpr int only[] = {
+      -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1,
+      Lion, Dawei, Nordlan, Serein, Ramona, Velden,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  };
+  static_assert(sizeof(chances) / sizeof(chances[0]) == kEvents);
+  static_assert(sizeof(cooldowns) / sizeof(cooldowns[0]) == kEvents);
+  static_assert(sizeof(only) / sizeof(only[0]) == kEvents);
+  for (int i = 0; i < kEvents; ++i) {
+    if (only[i] >= 0 && only[i] != static_cast<int>(g.player)) continue;
+    if (!roll(g, i, checks[i], chances[i], cooldowns[i])) continue;
+    on_fire(g);
+    return;
+  }
+}
+
 bool step_week(Game& g) {
-  if (g.week + 1 >= 4) return false;
+  if (g.pending_event >= 0) return false;
   g.week += 1;
   for (int id = 0; id < kCountries; ++id) step_country(g, id, world_of(g, id));
   for (int id = 0; id < kCountries; ++id) {
@@ -283,16 +675,20 @@ bool step_week(Game& g) {
   if (g.rate_log.size() > 60) g.rate_log.erase(g.rate_log.begin());
   g.loss += std::pow(m.pi - p.pi_star, 2.0) + 0.5 * std::pow(m.u - p.u_star, 2.0);
   if (m.bubble > 0.55 && m.stance > 0.3 && next_random(g) < 0.015) burst(g, static_cast<int>(g.player));
+  consider_events(g);
   return true;
 }
 
 }  // namespace
 
 int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
-  if (player < 0 || player >= kCountries || weeks < 1 || weeks > 3 || out == nullptr) return -1;
+  if (player < 0 || player >= kCountries || weeks < 1 || weeks > 520 || out == nullptr) return -1;
   Game g = create_game(static_cast<Country>(player), seed);
+  int last_event = -1;
   for (int i = 0; i < weeks; ++i) {
     if (!step_week(g)) return -1;
+    last_event = g.pending_event;
+    if (g.pending_event >= 0) resolve_passive(g);
   }
   const Macro& m = g.countries[player];
   out->week = g.week;
@@ -306,5 +702,6 @@ int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
   out->loss = g.loss;
   out->points = g.points;
   out->approval = g.approval;
+  out->event_index = last_event;
   return 0;
 }

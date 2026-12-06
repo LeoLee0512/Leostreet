@@ -9,6 +9,7 @@ add_library(leostreet_engine STATIC
   src/rng.cpp
   src/clock.cpp
   src/sandbox.cpp
+  src/story.cpp
 )
 target_include_directories(leostreet_engine PUBLIC include)
 

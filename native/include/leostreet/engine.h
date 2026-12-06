@@ -25,8 +25,8 @@ double ls_resume_catchup_seconds(double saved_at_ms, double now_ms, int paused);
 int ls_fx_sell(double* fx);
 
 /* Players: 0 velden, 1 lion, 2 nordlan, 3 dawei, 4 serein, 5 ramona.
- * Weeks must be 1..3. Later weeks need the event catalogue, which is still
- * content outside this library, so those calls are refused. */
+ * Advances `weeks` (1..520). If an event fires, the passive answer that does
+ * not require a national focus is applied before the next week. */
 typedef struct LsWeekSnap {
   int week;
   uint32_t rng;
@@ -39,9 +39,73 @@ typedef struct LsWeekSnap {
   double loss;
   double points;
   double approval;
+  int event_index;
 } LsWeekSnap;
 
 int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out);
+
+/* One story decision. Content (phases, scenario knobs) stays with the caller.
+ * `phase_pressure` is used only when `has_phase` is non-zero. */
+typedef struct LsStoryState {
+  int day;
+  int days;
+  double pressure;
+  double equity;
+  double reserves;
+  double spent;
+  double rate;
+  double rate_high;
+  double spot;
+  double book;
+  double credibility;
+  double carry_over;
+  double drift;
+  double wave_scale;
+  double shock_scale;
+  double esc_norm;
+  double escalation;
+  double tempo;
+  double short_ccy;
+  double short_equity;
+  double assist;
+  int peg_broken;
+  int market_halted;
+  int halts;
+  int pledged;
+  int done;
+  int won;
+} LsStoryState;
+
+typedef struct LsStoryRules {
+  double start_rate;
+  double max_rate;
+  double peg_rate;
+  double band;
+  double reserve_efficiency;
+  double rate_defence_cap;
+  double rate_drag_k;
+  double reserve_pot;
+  double break_relief;
+  int rate_ratchets;
+  int allow_halt;
+  int allow_pledge;
+  int allow_equity;
+  int ends_on_break;
+  double equity_floor;
+  double contain_target;
+} LsStoryRules;
+
+typedef struct LsStoryOrders {
+  double spend;
+  double rate;
+  double buy_equity;
+  int set_rate;
+  int pledge;
+  int halt;
+} LsStoryOrders;
+
+void ls_story_step(LsStoryState* run, const LsStoryRules* rules, const LsStoryOrders* orders,
+                   int has_phase, double phase_pressure, double phase_shock, uint32_t* rng);
 
 #ifdef __cplusplus
 }
