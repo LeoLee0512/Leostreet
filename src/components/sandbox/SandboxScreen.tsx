@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Pause, Play } from "lucide-react";
 import { WorldMap } from "@/components/world/WorldMap";
 import { sfxClick, unlockAudio } from "@/lib/game/audio";
@@ -18,6 +18,9 @@ import { FocusTree } from "./FocusTree";
 import { layerTint, type Layer } from "./layers";
 import { PolicyDesk } from "./PolicyDesk";
 import { pct, tx } from "./format";
+import { StreetCard } from "./StreetCard";
+import { streetOnRate } from "@/lib/sandbox/street";
+import type { Txt } from "@/lib/sandbox/types";
 
 /** Sandbox entry: resume a saved term, or choose a country and take office. */
 export function SandboxScreen({ onBack }: { onBack: () => void }) {
@@ -96,6 +99,20 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
   const [selected, setSelected] = useState<WorldProvince | null>(null);
   const [sheet, setSheet] = useState<"desk" | "economy" | null>("desk");
   const [tree, setTree] = useState(false);
+  const [reaction, setReaction] = useState<Txt | null>(null);
+  const rateSeen = useRef(game.countries[game.player].rate);
+  useEffect(() => {
+    const rate = game.countries[game.player].rate;
+    const delta = rate - rateSeen.current;
+    rateSeen.current = rate;
+    if (Math.abs(delta) < 0.001) return;
+    setReaction(streetOnRate(delta));
+  }, [game]);
+  useEffect(() => {
+    if (!reaction) return;
+    const id = window.setTimeout(() => setReaction(null), 5200);
+    return () => window.clearTimeout(id);
+  }, [reaction]);
   useClock(speed);
 
   // Recolour when the week, the layer, or the player changes. Inflation and
@@ -187,6 +204,12 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
         </div>
       </header>
 
+      <div className="pointer-events-none absolute inset-x-3 top-[13.5rem] z-20 flex justify-center lg:inset-x-auto lg:left-1/2 lg:top-[7.75rem] lg:w-[min(22rem,calc(100%-44rem))] lg:-translate-x-1/2 xl:w-[28rem]">
+        <div className="pointer-events-auto w-full max-w-xl lg:max-w-none">
+          <StreetCard game={game} en={en} reaction={reaction} />
+        </div>
+      </div>
+
       {/* Desktop: desk on the left, dashboard on the right. */}
       <aside className="vic-panel absolute bottom-9 left-3 top-[7.5rem] z-10 hidden w-80 overflow-y-auto p-3 lg:block" aria-label={en ? "Policy desk" : "央行决策台"}>
         <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} />
@@ -225,7 +248,7 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
       {selected ? <ProvinceCard game={game} province={selected} en={en} onClose={() => setSelected(null)} /> : null}
 
       {toast ? (
-        <div key={toast.id} className="pointer-events-none absolute inset-x-0 top-28 z-30 flex justify-center px-3">
+        <div key={toast.id} className="pointer-events-none absolute inset-x-0 bottom-12 z-30 flex justify-center px-3">
           <p className="rounded-[3px] border border-down bg-surface px-3 py-2 text-sm font-semibold text-down shadow-[var(--shadow-border)]">{tx(toast.text, en)}</p>
         </div>
       ) : null}
