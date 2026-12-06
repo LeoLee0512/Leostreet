@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addPlaySeconds, recordSession } from "@/lib/game/honor";
+import { accruedPlaySeconds, addPlaySeconds, recordSession } from "@/lib/game/honor";
 import { bootLang } from "@/lib/i18n";
 import { readProfile, writeProfile, type Profile } from "@/lib/profile";
 import { useSettings } from "@/lib/settings";
@@ -54,14 +54,17 @@ function GameContent() {
     // tab is actually visible — a game left open overnight did not get played.
     recordSession();
     let since = Date.now();
+    let tabVisible = document.visibilityState !== "hidden";
     const flush = () => {
       const now = Date.now();
-      addPlaySeconds((now - since) / 1000);
+      const seconds = accruedPlaySeconds(now - since, tabVisible);
       since = now;
+      if (seconds > 0) addPlaySeconds(seconds);
     };
     const onVisibility = () => {
-      if (document.visibilityState === "hidden") flush();
-      else since = Date.now();
+      flush();
+      tabVisible = document.visibilityState !== "hidden";
+      if (tabVisible) since = Date.now();
     };
     const id = window.setInterval(flush, 60_000);
     document.addEventListener("visibilitychange", onVisibility);

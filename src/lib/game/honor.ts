@@ -182,6 +182,15 @@ export function recordSession(at: number = Date.now()): Honor {
   return write({ ...cur, login: withSession(cur.login, at) });
 }
 
+/**
+ * Seconds of a wall-clock stretch that count as play.
+ * Hidden time does not: a tab left open overnight was not played.
+ */
+export function accruedPlaySeconds(elapsedMs: number, tabVisible: boolean): number {
+  if (!tabVisible || !(elapsedMs > 0)) return 0;
+  return elapsedMs / 1000;
+}
+
 /** Add time spent. Called on a timer and when the tab goes away. */
 export function addPlaySeconds(seconds: number): Honor {
   const cur = readHonor();

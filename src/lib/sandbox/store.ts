@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { act, createGame, stepWeek } from "./sim.ts";
+import { act, createGame, playableSandbox, stepWeek } from "./sim.ts";
 import type { Action, CountryId, SandboxGame, Txt } from "./types.ts";
 
 export const SANDBOX_KEY = "leo-street-sandbox-v1";
@@ -25,8 +25,7 @@ function readSave(): SandboxGame | null {
   try {
     const raw = localStorage.getItem(SANDBOX_KEY);
     if (!raw) return null;
-    const g = JSON.parse(raw) as SandboxGame;
-    return g && g.version === 1 && g.countries && g.player ? g : null;
+    return playableSandbox(JSON.parse(raw));
   } catch {
     return null;
   }

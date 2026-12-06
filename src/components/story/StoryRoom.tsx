@@ -50,33 +50,46 @@ export function StoryRoom() {
     let raf = 0,
       last = performance.now(),
       saved = last;
+    let hidden = document.visibilityState === "hidden";
     const flush = () => {
       const now = performance.now();
-      // During the guided tutorial the clock waits for the player.
-      if (useStory.getState().tutorial === null) useStory.getState().advanceTime((now - last) / 1000);
+      const st = useStory.getState();
+      // Hidden time is not play. The tutorial clock waits for the player.
+      if (!hidden && st.screen === "playing" && st.tutorial === null) st.advanceTime((now - last) / 1000);
       last = now;
       return now;
     };
     const frame = () => {
+      if (useStory.getState().screen !== "playing") return;
       const now = performance.now();
-      if (now - last >= 200) flush();
+      if (!hidden && now - last >= 200) flush();
       if (now - saved >= 5000) {
         useStory.getState().persistRun();
         saved = now;
       }
       raf = requestAnimationFrame(frame);
     };
-    const onHide = () => {
+    const onPageHide = () => {
       flush();
       useStory.getState().persistRun();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        flush();
+        hidden = true;
+        useStory.getState().persistRun();
+        return;
+      }
+      hidden = false;
+      last = performance.now();
+    };
     raf = requestAnimationFrame(frame);
-    window.addEventListener("pagehide", onHide);
-    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("pagehide", onHide);
-      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
   // Beginners: an incoming call opens by itself instead of waiting behind a banner.

@@ -4,7 +4,7 @@ import { COUNTRY_ORDER, PROFILES } from "./countries.ts";
 import { EVENTS } from "./events/index.ts";
 import { SWAN_CHANCE } from "./events/swans.ts";
 import { FOCUS, FOCUS_BY_ID } from "./focus.ts";
-import { act, createGame, gradeOf, stepWeek } from "./sim.ts";
+import { act, createGame, gradeOf, playableSandbox, sandboxFrameMs, stepWeek } from "./sim.ts";
 import type { CountryId, SandboxGame } from "./types.ts";
 
 type Policy = "passive" | "taylor";
@@ -145,6 +145,50 @@ describe("governor's actions", () => {
     const buy = act(g, { type: "intervene", side: "buy" }).game;
     assert.equal(buy.countries.serein.reserves, g.countries.serein.reserves - 1);
     assert.ok(buy.countries.serein.fx > g.countries.serein.fx);
+  });
+
+  it("keeps currency intervention inside the exchange-rate band", () => {
+    const floor = createGame("lion", 1);
+    floor.countries.lion.fx = 20;
+    const sold = act(floor, { type: "intervene", side: "sell" });
+    assert.equal(sold.ok, false);
+    assert.equal(sold.game.countries.lion.fx, 20);
+
+    const ceiling = createGame("lion", 1);
+    ceiling.countries.lion.fx = 250;
+    ceiling.countries.lion.reserves = 5;
+    const bought = act(ceiling, { type: "intervene", side: "buy" });
+    assert.equal(bought.ok, false);
+    assert.equal(bought.game.countries.lion.fx, 250);
+
+    let cur = createGame("lion", 1);
+    cur.countries.lion.fx = 30;
+    for (let i = 0; i < 40; i++) {
+      const next = act(cur, { type: "intervene", side: "sell" });
+      if (!next.ok) break;
+      cur = next.game;
+    }
+    assert.ok(cur.countries.lion.fx >= 20);
+    const stepped = stepWeek(cur);
+    assert.ok(Number.isFinite(stepped.countries.lion.fxYoY));
+    assert.ok(Number.isFinite(stepped.countries.lion.pi));
+  });
+
+  it("drops a stalled sandbox clock instead of replaying the term", () => {
+    assert.equal(sandboxFrameMs(40, 1000, false), 40);
+    assert.equal(sandboxFrameMs(10_000, 1000, false), 0);
+    assert.equal(sandboxFrameMs(10_000, 1000, true), 0);
+  });
+
+  it("refuses a sandbox save that cannot be stepped", () => {
+    const g = createGame("lion", 1);
+    assert.equal(playableSandbox(g)?.player, "lion");
+    const broken = structuredClone(g);
+    broken.countries.lion.fx = 0;
+    assert.equal(playableSandbox(broken), null);
+    const missing = structuredClone(g);
+    delete (missing.countries as Partial<typeof missing.countries>).ramona;
+    assert.equal(playableSandbox(missing), null);
   });
 });
 

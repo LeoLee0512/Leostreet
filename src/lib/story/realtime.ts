@@ -8,6 +8,21 @@ export const SILENCE_WARNING_EN = "Markets may wildly speculate about the author
 export function canPause(length: StoryLength) { return length !== "sprint"; }
 export function decisionSeconds(run: StoryRun) { return lengthOf(run.length).minutes * 60 / run.days; }
 
+/**
+ * Wall-clock gap, in seconds, that a reload may apply to an unpaused crisis.
+ * A refresh or one missed decision is replayed. Anything longer is capped so
+ * an hour away cannot lock the tab simulating the whole absence at once.
+ * Time the tab spends hidden is not included here; the live clock drops it.
+ */
+export const RESUME_CATCHUP_MAX_SECONDS = 15 * 60;
+
+export function resumeCatchUpSeconds(savedAt: number, now: number, paused: boolean): number {
+  if (paused) return 0;
+  const gap = (now - savedAt) / 1000;
+  if (!Number.isFinite(gap) || gap <= 0) return 0;
+  return Math.min(gap, RESUME_CATCHUP_MAX_SECONDS);
+}
+
 export type PolicyId = "coordinate" | "backstop" | "restructure";
 export interface CrisisCabinet {
   banks: number;
