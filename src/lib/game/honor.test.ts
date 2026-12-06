@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { dayKey, winRate, winRateByRole, withSession, type Bout, type LoginLog } from "./honor.ts";
+import { accruedPlaySeconds, dayKey, winRate, winRateByRole, withSession, type Bout, type LoginLog } from "./honor.ts";
 
 const EMPTY: LoginLog = {
   sessions: 0,
@@ -45,6 +45,12 @@ function bout(over: Partial<Bout> = {}): Bout {
 }
 
 describe("login record", () => {
+  it("counts only time the tab was visible", () => {
+    assert.equal(accruedPlaySeconds(60_000, true), 60);
+    assert.equal(accruedPlaySeconds(60_000, false), 0);
+    assert.equal(accruedPlaySeconds(0, true), 0);
+  });
+
   it("counts the first session as a streak of one", () => {
     const after = withSession(EMPTY, at(0));
     assert.equal(after.sessions, 1);

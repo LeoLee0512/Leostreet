@@ -29,6 +29,7 @@ import {
   createCabinet,
   decisionSeconds,
   enactRoute,
+  resumeCatchUpSeconds,
   marketResponse,
   stakeholderPressure,
   type CrisisCabinet,
@@ -469,9 +470,11 @@ export const useStory = create<StoryStore>((set, get) => ({
       clear: null,
       rev: get().rev + 1,
     });
-    // Quitting or backgrounding an unpaused run is not a free pause.
+    // A refresh keeps the clock honest. A long absence is capped so the
+    // restore cannot spend an hour of crisis time on the main thread.
     if (!saved.paused) executeOrders(set, get);
-    if (!saved.paused) get().advanceTime(Math.max(0, (Date.now() - saved.savedAt) / 1000));
+    const catchUp = resumeCatchUpSeconds(saved.savedAt, Date.now(), saved.paused);
+    if (catchUp > 0) get().advanceTime(catchUp);
     return true;
   },
 

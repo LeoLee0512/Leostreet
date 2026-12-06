@@ -5,7 +5,7 @@ import { sfxClick, unlockAudio } from "@/lib/game/audio";
 import { useI18n } from "@/lib/i18n";
 import { PROFILES } from "@/lib/sandbox/countries";
 import { localUnemployment } from "@/lib/sandbox/provinces";
-import { dateOf, nameOf } from "@/lib/sandbox/sim";
+import { dateOf, nameOf, sandboxFrameMs } from "@/lib/sandbox/sim";
 import { SPEEDS, useSandbox, type Speed } from "@/lib/sandbox/store";
 import type { SandboxGame } from "@/lib/sandbox/types";
 import { countryOf, type WorldProvince } from "@/lib/world/world";
@@ -54,11 +54,20 @@ function useClock(speed: Speed) {
     let last = performance.now();
     const id = window.setInterval(() => {
       const now = performance.now();
-      acc += now - last;
+      const delta = sandboxFrameMs(now - last, perWeek, document.visibilityState === "hidden");
       last = now;
+      if (delta === 0) {
+        acc = 0;
+        return;
+      }
+      acc += delta;
       while (acc >= perWeek) {
         acc -= perWeek;
         tick();
+        if (useSandbox.getState().speed === 0) {
+          acc = 0;
+          break;
+        }
       }
     }, 50);
     return () => window.clearInterval(id);
@@ -89,10 +98,9 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
   const [tree, setTree] = useState(false);
   useClock(speed);
 
-  // Recolour the map once a month, not every week, so a running clock stays cheap.
-  const month = Math.floor(game.week / 4);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const tints = useMemo(() => layerTint(game, layer), [layer, month, game.player]);
+  // Recolour when the week, the layer, or the player changes. Inflation and
+  // unemployment move every week; a monthly key left the map a month behind.
+  const tints = useMemo(() => layerTint(game, layer), [game, layer]);
 
   const p = PROFILES[game.player];
   const m = game.countries[game.player];

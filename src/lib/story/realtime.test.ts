@@ -1,7 +1,7 @@
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { useStory, readActiveRun } from "./store.ts";
-import { canPause, decisionSeconds, marketResponse, createCabinet, enactRoute } from "./realtime.ts";
+import { canPause, decisionSeconds, marketResponse, createCabinet, enactRoute, resumeCatchUpSeconds } from "./realtime.ts";
 import { createRun } from "./engine.ts";
 import { scenarioOf } from "./scenarios.ts";
 import { isUnlocked, LADDER, gradeOf } from "./difficulty.ts";
@@ -27,6 +27,12 @@ describe("real-time decision contract", () => {
       assert.ok(Math.abs(decisionSeconds(run) * run.days - minutes * 60) < 1e-8);
       assert.equal(canPause(length), length !== "sprint");
     }
+  });
+  it("only replays a few seconds of absence onto an unpaused crisis", () => {
+    assert.equal(resumeCatchUpSeconds(1_000, 1_000 + 5_000, false), 5);
+    assert.equal(resumeCatchUpSeconds(1_000, 1_000 + 5_000, true), 0);
+    assert.equal(resumeCatchUpSeconds(1_000, 1_000 + 60 * 60_000, false), 15 * 60);
+    assert.equal(resumeCatchUpSeconds(1_000, 500, false), 0);
   });
   it("does not allow the half-hour run to pause", () => {
     start("sprint").togglePause();

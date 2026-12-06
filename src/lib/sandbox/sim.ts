@@ -34,6 +34,21 @@ function gauss(g: SandboxGame): number {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** Exchange-rate index the weekly step also clamps to. Intervention must stay inside it. */
+export const FX_MIN = 20;
+export const FX_MAX = 250;
+
+/**
+ * Real milliseconds that may become simulated time after one timer wake.
+ * A hidden tab, or a stall longer than two weeks of game time, contributes
+ * nothing — otherwise leaving the page fast-forwards the whole term.
+ */
+export function sandboxFrameMs(elapsedMs: number, perWeekMs: number, hidden: boolean): number {
+  if (hidden || !(perWeekMs > 0) || !(elapsedMs > 0)) return 0;
+  if (elapsedMs > perWeekMs * 2) return 0;
+  return elapsedMs;
+}
+
 export function has(g: SandboxGame, id: FocusId): boolean {
   return g.focusDone.includes(id);
 }
@@ -177,8 +192,8 @@ function stepCountry(g: SandboxGame, id: CountryId, world: World) {
   const vol = (mine && g.capitalControls ? 0.4 : 1) * (0.6 + risk * 0.4);
   const fxBefore = m.fx;
   m.fx += (fxTarget - m.fx) * WEEK * 3 + gauss(g) * vol * 0.12;
-  m.fx = clamp(m.fx, 20, 250);
-  const weeklyPct = ((m.fx - fxBefore) / fxBefore) * 100;
+  m.fx = clamp(m.fx, FX_MIN, FX_MAX);
+  const weeklyPct = fxBefore > 0 ? ((m.fx - fxBefore) / fxBefore) * 100 : 0;
   m.fxYoY += (weeklyPct * 52 - m.fxYoY) * WEEK * 2;
   m.reserves += WEEK * (-0.3 * p.openness * m.gap + (mine && has(g, "reserveBuild") ? 1 : 0));
   m.reserves = Math.max(0, m.reserves);
@@ -421,11 +436,13 @@ export function act(prev: SandboxGame, a: Action): ActResult {
     case "intervene": {
       if (a.side === "buy") {
         if (m.reserves < 1) return fail(prev, "外汇储备不够了。", "Not enough foreign reserves.");
+        if (m.fx >= FX_MAX) return fail(prev, "汇率已经顶到上限。", "The exchange rate is at its ceiling.");
         m.reserves -= 1;
-        m.fx += 1.6;
+        m.fx = clamp(m.fx + 1.6, FX_MIN, FX_MAX);
       } else {
+        if (m.fx <= FX_MIN) return fail(prev, "汇率已经落到下限。", "The exchange rate is at its floor.");
         m.reserves += 1;
-        m.fx -= 1.6;
+        m.fx = clamp(m.fx - 1.6, FX_MIN, FX_MAX);
       }
       return { game: g, ok: true };
     }
@@ -534,4 +551,49 @@ export function gradeOf(g: SandboxGame): Grade {
 
 export function dateOf(week: number): { year: number; week: number } {
   return { year: Math.floor(week / 52) + 1, week: (week % 52) + 1 };
+}
+
+const MACRO_NUMBERS = [
+  "rate",
+  "rrr",
+  "qe",
+  "qePace",
+  "pi",
+  "piE",
+  "gap",
+  "u",
+  "growth",
+  "fx",
+  "fxYoY",
+  "reserves",
+  "debt",
+  "deficit",
+  "credit",
+  "bubble",
+  "bank",
+  "equity",
+  "trust",
+  "stance",
+  "demand",
+  "supply",
+] as const;
+
+/** A saved sandbox that can be stepped. Anything else is discarded instead of crashing the map. */
+export function playableSandbox(value: unknown): SandboxGame | null {
+  if (!value || typeof value !== "object") return null;
+  const g = value as SandboxGame;
+  if (g.version !== 1 || !COUNTRY_ORDER.includes(g.player)) return null;
+  if (!Number.isFinite(g.week) || g.week < 0 || !Number.isFinite(g.rng)) return null;
+  if (!g.countries || typeof g.countries !== "object") return null;
+  for (const id of COUNTRY_ORDER) {
+    const m = g.countries[id];
+    if (!m || typeof m !== "object") return null;
+    for (const key of MACRO_NUMBERS) {
+      if (!Number.isFinite(m[key])) return null;
+    }
+    if (!(m.fx > 0)) return null;
+  }
+  if (!Array.isArray(g.focusDone) || !Array.isArray(g.rateLog)) return null;
+  if (g.event != null && (typeof g.event !== "object" || typeof g.event.key !== "string")) return null;
+  return g;
 }
