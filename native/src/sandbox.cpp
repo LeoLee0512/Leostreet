@@ -63,6 +63,9 @@ struct Game {
   int crises = 0;
   bool capital_controls = false;
   bool macro_cap = false;
+  bool focus_done[16]{};
+  int focus_active = -1;
+  int focus_left = 0;
   int cooldown[41]{};
   int pending_event = -1;
   std::array<Macro, kCountries> countries{};
@@ -139,11 +142,39 @@ World world_of(const Game& g, int except) {
   return {acc.rate / w, acc.pi / w, acc.gap / w};
 }
 
+bool has_focus(const Game& g, int id) { return id >= 0 && id < 16 && g.focus_done[id]; }
+
+struct FocusDef {
+  int cost;
+  int weeks;
+  int req0;
+  int req1;
+};
+
+constexpr FocusDef kFocus[16] = {
+    {80, 20, -1, -1}, {60, 16, 0, -1},  {40, 8, 1, -1},   {50, 10, 1, -1},
+    {70, 16, 0, -1},  {60, 14, -1, -1}, {50, 10, 5, -1},  {70, 18, 5, -1},
+    {90, 24, 7, 6},   {50, 12, -1, -1}, {60, 14, -1, -1}, {70, 18, 0, -1},
+    {60, 12, 4, -1},  {60, 14, 8, -1},  {80, 20, 9, -1},  {80, 18, 14, -1},
+};
+
+bool try_buy_focus(Game& g, int id) {
+  if (id < 0 || id >= 16 || g.focus_active >= 0 || g.focus_done[id]) return false;
+  const FocusDef& node = kFocus[id];
+  if ((node.req0 >= 0 && !g.focus_done[node.req0]) || (node.req1 >= 0 && !g.focus_done[node.req1])) return false;
+  if (g.points < node.cost) return false;
+  g.points -= node.cost;
+  g.focus_active = id;
+  g.focus_left = node.weeks;
+  return true;
+}
+
 double risk_premium(const Game& g, int id) {
   const Macro& m = g.countries[id];
   double r = std::max(0.0, (m.debt - 90.0) / 40.0) + ((100.0 - m.trust) / 100.0) * 0.9 +
              (m.reserves < 5.0 ? (5.0 - m.reserves) * 0.25 : 0.0) +
              (m.bank < 0.6 ? (0.6 - m.bank) * 3.0 : 0.0);
+  if (id == static_cast<int>(g.player) && has_focus(g, 10)) r -= 0.2;
   if (id == static_cast<int>(g.player) && g.capital_controls) r *= 0.5;
   return std::max(0.0, r);
 }
@@ -157,7 +188,7 @@ void step_country(Game& g, int id, World world) {
   m.demand = m.demand * 0.97 + gauss(g) * 0.12;
   m.supply = m.supply * 0.95 + gauss(g) * 0.05;
 
-  double ease = m.qe * 0.06;
+  double ease = m.qe * 0.06 * (mine && has_focus(g, 12) ? 1.5 : 1.0);
   const double rrr_tight = (m.rrr - p.rrr_base) * 0.15;
   const double target = m.rate - m.pi_e - p.r_star - ease + rrr_tight + risk * 0.4;
   m.stance += (target - m.stance) * kWeek * 2.2;
@@ -173,10 +204,12 @@ void step_country(Game& g, int id, World world) {
   m.gap = clamp(m.gap, -15.0, 10.0);
   m.growth += (p.g_star + (m.gap - before) / kWeek - m.growth) * kWeek * 6.0;
 
-  const double imported = clamp(-m.fx_yoy * p.passthrough, -3.0, 6.0);
+  const double pass = p.passthrough * (mine && has_focus(g, 10) ? 0.7 : 1.0);
+  const double imported = clamp(-m.fx_yoy * pass, -3.0, 6.0);
   const double pi_target = m.pi_e + 0.35 * m.gap + imported + m.supply * 4.0;
   m.pi += (pi_target - m.pi) * kWeek * 1.4;
-  const double anchor = (m.trust / 100.0) * 0.9;
+  double anchor = (m.trust / 100.0) * 0.9;
+  if (mine && has_focus(g, 1)) anchor = std::min(0.95, anchor + 0.08);
   m.pi_e += (anchor * p.pi_star + (1.0 - anchor) * m.pi - m.pi_e) * kWeek * 1.1;
   m.u += (p.u_star - 0.45 * m.gap - m.u) * kWeek * 3.0;
   m.u = clamp(m.u, 1.0, 35.0);
@@ -189,35 +222,41 @@ void step_country(Game& g, int id, World world) {
   m.fx = clamp(m.fx, 20.0, 250.0);
   const double weekly_pct = fx_before > 0.0 ? ((m.fx - fx_before) / fx_before) * 100.0 : 0.0;
   m.fx_yoy += (weekly_pct * 52.0 - m.fx_yoy) * kWeek * 2.0;
-  m.reserves += kWeek * (-0.3 * p.openness * m.gap);
+  m.reserves += kWeek * (-0.3 * p.openness * m.gap + (mine && has_focus(g, 9) ? 1.0 : 0.0));
   m.reserves = std::max(0.0, m.reserves);
 
   const double cap = mine && g.macro_cap ? 3.0 : 0.0;
   const double credit_target = 6.0 - 3.0 * m.stance + 2.0 * m.bubble - rrr_tight * 4.0 - cap;
   m.credit += (credit_target - m.credit) * kWeek * 2.0;
-  m.bubble += kWeek * (0.12 * ((m.credit - 6.0) / 6.0) - 0.25 * m.bubble * std::max(0.0, m.stance) * 0.5 -
+  const double reform = mine && has_focus(g, 8) ? 0.6 : 1.0;
+  m.bubble += kWeek * (0.12 * reform * ((m.credit - 6.0) / 6.0) - 0.25 * m.bubble * std::max(0.0, m.stance) * 0.5 -
                        0.04 * m.bubble);
   m.bubble = clamp(m.bubble, 0.0, 1.0);
   const double equity_target = 100.0 * (1.0 + m.bubble * 0.6 + m.gap * 0.03 - m.stance * 0.05);
   m.equity += (equity_target - m.equity) * kWeek * 4.0 + gauss(g) * 0.8;
   m.equity = std::max(10.0, m.equity);
-  m.bank += kWeek * 0.25 * (1.0 - m.bank);
+  const double heal = 0.25 + (mine && has_focus(g, 5) ? 0.1 : 0.0) + (mine && has_focus(g, 13) ? 0.1 : 0.0);
+  m.bank += kWeek * heal * (1.0 - m.bank);
   if (mine && g.rate_log.size() > 26) {
     const double climb = m.rate - g.rate_log[g.rate_log.size() - 27];
     if (climb > 2.0) m.bank -= kWeek * (climb - 2.0) * 0.15;
   }
+  if (mine && has_focus(g, 8)) m.bank = std::max(m.bank, 0.35);
   m.bank = clamp(m.bank, 0.05, 1.0);
 
-  m.deficit += (p.deficit_norm - 0.5 * m.gap - m.deficit) * kWeek * 1.5;
+  const double deficit_target = p.deficit_norm - (mine && has_focus(g, 11) ? 1.0 : 0.0);
+  m.deficit += (deficit_target - 0.5 * m.gap - m.deficit) * kWeek * 1.5;
   m.debt += kWeek * (m.deficit + (m.debt * (m.rate + risk - m.pi - m.growth)) / 100.0);
   m.debt = clamp(m.debt, 0.0, 400.0);
   m.qe = std::max(0.0, m.qe + m.qe_pace * kWeek);
   if (m.qe == 0.0 && m.qe_pace < 0.0) m.qe_pace = 0.0;
 
   if (mine) {
-    const double trust_target =
+    double trust_target =
         45.0 + 30.0 * (1.0 - std::min(1.0, std::abs(m.pi_e - p.pi_star) / 3.0)) +
         15.0 * (1.0 - std::min(1.0, std::abs(m.pi - p.pi_star) / 4.0));
+    if (has_focus(g, 0)) trust_target += 8.0;
+    if (has_focus(g, 1)) trust_target += 6.0;
     m.trust += (trust_target - m.trust) * kWeek * 0.8;
     m.trust = clamp(m.trust, 0.0, 100.0);
   } else {
@@ -259,9 +298,18 @@ void politics(Game& g) {
   double pressure_target = 28.0 + 8.0 * std::max(0.0, m.u - p.u_star) +
                            6.0 * std::max(0.0, m.rate - (p.r_star + p.pi_star)) + (election_year ? 15.0 : 0.0) +
                            std::max(0.0, m.debt - 90.0) * 0.2;
+  if (has_focus(g, 0)) pressure_target -= 20.0;
+  if (has_focus(g, 11)) pressure_target -= 5.0;
   g.pressure += (clamp(pressure_target, 0.0, 100.0) - g.pressure) * kWeek * 3.0;
-  g.points += 0.6 + (m.trust / 100.0) * 0.8;
+  g.points += 0.6 + (m.trust / 100.0) * 0.8 + (has_focus(g, 2) ? 0.3 : 0.0);
   g.points = std::min(999.0, g.points);
+  if (g.focus_active >= 0) {
+    g.focus_left -= 1;
+    if (g.focus_left <= 0) {
+      g.focus_done[g.focus_active] = true;
+      g.focus_active = -1;
+    }
+  }
   g.low_approval_weeks = g.approval < 20.0 && g.pressure > 80.0 ? g.low_approval_weeks + 1 : 0;
 }
 
@@ -371,11 +419,11 @@ void on_fire(Game& g) {
       m.supply += 0.2;
       break;
     case 34:
-      sway(g, -6, 0, 0, 0);
+      sway(g, has_focus(g, 2) ? -3.0 : -6.0, 0, 0, 0);
       m.pi_e += 0.3;
       break;
     case 35:
-      sway(g, -3, 0, 0, 0);
+      sway(g, has_focus(g, 2) ? -1.0 : -3.0, 0, 0, 0);
       m.fx -= 1.0;
       break;
     case 36:
@@ -604,7 +652,7 @@ void consider_events(Game& g) {
       m.fx_yoy < -20.0 || (risk > 1.6 && m.reserves < 6.0),
       m.pi > 22.0,
       m.bank < 0.62 && g.crises >= 1,
-      g.pressure >= 80.0,
+      g.pressure >= 80.0 && !has_focus(g, 0),
       m.pi > p.pi_star + 6.0,
       m.debt > 105.0 && risk > 1.0,
       g.week % 208 == 170,
@@ -655,7 +703,12 @@ void consider_events(Game& g) {
   static_assert(sizeof(only) / sizeof(only[0]) == kEvents);
   for (int i = 0; i < kEvents; ++i) {
     if (only[i] >= 0 && only[i] != static_cast<int>(g.player)) continue;
-    if (!roll(g, i, checks[i], chances[i], cooldowns[i])) continue;
+    double chance = chances[i];
+    if (i == 0) {
+      if (has_focus(g, 5)) chance *= 0.5;
+      if (has_focus(g, 13)) chance *= 0.5;
+    }
+    if (!roll(g, i, checks[i], chance, cooldowns[i])) continue;
     on_fire(g);
     return;
   }
@@ -681,11 +734,14 @@ bool step_week(Game& g) {
 
 }  // namespace
 
-int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
-  if (player < 0 || player >= kCountries || weeks < 1 || weeks > 520 || out == nullptr) return -1;
+int ls_sandbox_preview_focus(int player, uint32_t seed, int weeks, int focus, LsWeekSnap* out) {
+  if (player < 0 || player >= kCountries || weeks < 1 || weeks > 520 || focus < -1 || focus >= 16 || out == nullptr) {
+    return -1;
+  }
   Game g = create_game(static_cast<Country>(player), seed);
   int last_event = -1;
   for (int i = 0; i < weeks; ++i) {
+    if (focus >= 0) try_buy_focus(g, focus);
     if (!step_week(g)) return -1;
     last_event = g.pending_event;
     if (g.pending_event >= 0) resolve_passive(g);
@@ -703,5 +759,11 @@ int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
   out->points = g.points;
   out->approval = g.approval;
   out->event_index = last_event;
+  out->bank = m.bank;
+  out->reserves = m.reserves;
   return 0;
+}
+
+int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
+  return ls_sandbox_preview_focus(player, seed, weeks, -1, out);
 }

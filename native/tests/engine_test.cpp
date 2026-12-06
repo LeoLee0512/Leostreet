@@ -87,6 +87,41 @@ void test_three_weeks() {
   expect_near(year.pi, 4.320793737535935, "inflation at week 80");
   expect_near(year.fx, 82.08637218028942, "fx at week 80");
   expect_near(year.loss, 296.43715586194804, "loss at week 80");
+
+  LsWeekSnap insured{};
+  expect(ls_sandbox_preview_focus(1, 1, 80, 5, &insured) == 0, "deposit insurance");
+  expect_near(insured.points, 70.91888263044781, "points after deposit insurance");
+  expect_near(insured.bank, 0.7344659531302978, "banks after deposit insurance");
+  expect_near(insured.pi, 4.320793737535935, "inflation unchanged by deposit insurance");
+
+  LsWeekSnap reserves{};
+  expect(ls_sandbox_preview_focus(1, 1, 80, 9, &reserves) == 0, "reserve build");
+  expect_near(reserves.points, 80.91888263044781, "points after reserve build");
+  expect_near(reserves.reserves, 10.754470441862834, "reserves after reserve build");
+
+  LsWeekSnap floated{};
+  expect(ls_sandbox_preview_focus(1, 1, 80, 10, &floated) == 0, "free float");
+  expect(floated.rng == 2857627736u, "rng after free float");
+  expect_near(floated.pi, 3.683505299034424, "inflation after free float");
+  expect_near(floated.fx, 85.7621161116271, "fx after free float");
+  expect_near(floated.trust, 72.06094637707805, "trust after free float");
+  expect_near(floated.loss, 234.87683703722314, "loss after free float");
+  expect_near(floated.points, 71.05053258145473, "points after free float");
+  expect_near(floated.approval, 63.781547928348736, "approval after free float");
+
+  LsWeekSnap independent{};
+  expect(ls_sandbox_preview_focus(1, 1, 80, 0, &independent) == 0, "independence");
+  expect_near(independent.pi, 4.314170199647299, "inflation after independence");
+  expect_near(independent.fx, 82.1707025456507, "fx after independence");
+  expect_near(independent.trust, 73.57726780840864, "trust after independence");
+  expect_near(independent.loss, 296.23214992464034, "loss after independence");
+  expect_near(independent.points, 51.183054406706376, "points after independence");
+  expect_near(independent.approval, 61.06813852982992, "approval after independence");
+
+  LsWeekSnap locked{};
+  expect(ls_sandbox_preview_focus(1, 1, 80, 3, &locked) == 0, "guidance stays locked");
+  expect_near(locked.points, 130.91888263044783, "points when the focus cannot start");
+  expect_near(locked.pi, year.pi, "locked focus leaves the economy alone");
 }
 
 void test_story_step() {
@@ -141,6 +176,42 @@ void test_story_step() {
   }
   expect(run.day == 6, "story day");
   expect(run.peg_broken == 0, "line still held");
+  expect(run.won == 0, "the week is not over");
+}
+
+void test_story_judge() {
+  LsStoryState run{};
+  run.equity = 70;
+  run.pressure = 0.4;
+  run.book = 112;
+  LsStoryRules rules{};
+  rules.equity_floor = 58;
+  rules.contain_target = 0.55;
+  rules.score_target = 0.1;
+  expect(ls_story_judge(&run, &rules) == 1, "contain holds");
+  run.pressure = 0.7;
+  expect(ls_story_judge(&run, &rules) == 0, "contain misses");
+  rules.objective = 1;
+  expect(ls_story_judge(&run, &rules) == 1, "holding the line ignores pressure");
+  rules.objective = 2;
+  expect(ls_story_judge(&run, &rules) == 0, "the line is still there");
+  run.peg_broken = 1;
+  expect(ls_story_judge(&run, &rules) == 1, "breaking the line");
+  rules.objective = 3;
+  expect(ls_story_judge(&run, &rules) == 1, "the book is up");
+  rules.score_target = 0.2;
+  expect(ls_story_judge(&run, &rules) == 0, "the book is not up enough");
+  rules.objective = 4;
+  rules.score_target = 1.1;
+  rules.defend_side = 1;
+  expect(ls_story_judge(&run, &rules) == 0, "a defender who lost the line did not survive");
+  rules.defend_side = 0;
+  expect(ls_story_judge(&run, &rules) == 1, "a fund can survive a broken line");
+  rules.objective = 5;
+  rules.score_target = 70;
+  expect(ls_story_judge(&run, &rules) == 1, "the index was revived");
+  rules.score_target = 71;
+  expect(ls_story_judge(&run, &rules) == 0, "the index is short");
 }
 
 }  // namespace
@@ -150,6 +221,7 @@ int main() {
   test_clock_and_fx();
   test_three_weeks();
   test_story_step();
+  test_story_judge();
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";
     return 1;

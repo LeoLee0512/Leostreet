@@ -40,9 +40,18 @@ typedef struct LsWeekSnap {
   double points;
   double approval;
   int event_index;
+  double bank;
+  double reserves;
 } LsWeekSnap;
 
 int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out);
+
+/* Same run, but buys one national focus the first week it is affordable.
+ * Focuses, in tree order: 0 independence, 1 targeting, 2 transparency,
+ * 3 guidance, 4 qeTools, 5 depositInsurance, 6 bagehot, 7 macroprudential,
+ * 8 bankReform, 9 reserveBuild, 10 floating, 11 fiscalRule, 12 yieldCurve,
+ * 13 stressTests, 14 swapLines, 15 intlCoop. Pass -1 to buy none. */
+int ls_sandbox_preview_focus(int player, uint32_t seed, int weeks, int focus, LsWeekSnap* out);
 
 /* One story decision. Content (phases, scenario knobs) stays with the caller.
  * `phase_pressure` is used only when `has_phase` is non-zero. */
@@ -93,6 +102,10 @@ typedef struct LsStoryRules {
   int ends_on_break;
   double equity_floor;
   double contain_target;
+  /* 0 contain, 1 hold the line, 2 break the line, 3 profit, 4 survive, 5 revive. */
+  int objective;
+  int defend_side;
+  double score_target;
 } LsStoryRules;
 
 typedef struct LsStoryOrders {
@@ -106,6 +119,9 @@ typedef struct LsStoryOrders {
 
 void ls_story_step(LsStoryState* run, const LsStoryRules* rules, const LsStoryOrders* orders,
                    int has_phase, double phase_pressure, double phase_shock, uint32_t* rng);
+
+/* 1 if this state meets the seat's objective. Does not advance the day. */
+int ls_story_judge(const LsStoryState* run, const LsStoryRules* rules);
 
 #ifdef __cplusplus
 }

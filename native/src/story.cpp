@@ -30,6 +30,24 @@ double rate_drag(const LsStoryRules& rules, double rate) {
 
 }  // namespace
 
+int ls_story_judge(const LsStoryState* run, const LsStoryRules* rules) {
+  const bool peg = run->peg_broken != 0;
+  switch (rules->objective) {
+    case 1:
+      return !peg && run->equity >= rules->equity_floor ? 1 : 0;
+    case 2:
+      return peg ? 1 : 0;
+    case 3:
+      return run->book / 100.0 - 1.0 >= rules->score_target ? 1 : 0;
+    case 4:
+      return run->book / 100.0 >= rules->score_target && (rules->defend_side == 0 || !peg) ? 1 : 0;
+    case 5:
+      return run->equity >= rules->score_target ? 1 : 0;
+    default:
+      return !peg && run->equity >= rules->equity_floor && run->pressure <= rules->contain_target ? 1 : 0;
+  }
+}
+
 void ls_story_step(LsStoryState* run, const LsStoryRules* rules, const LsStoryOrders* orders,
                    int has_phase, double phase_pressure, double phase_shock, uint32_t* rng) {
   if (run->done) return;
@@ -123,7 +141,6 @@ void ls_story_step(LsStoryState* run, const LsStoryRules* rules, const LsStoryOr
   run->day += 1;
   if (run->day > run->days || (run->peg_broken && rules->ends_on_break)) {
     run->done = 1;
-    const bool held = !run->peg_broken && run->equity >= rules->equity_floor && run->pressure <= rules->contain_target;
-    run->won = held ? 1 : 0;
+    run->won = ls_story_judge(run, rules);
   }
 }
