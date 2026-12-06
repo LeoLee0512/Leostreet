@@ -204,8 +204,8 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
         </div>
       </header>
 
-      <div className="pointer-events-none absolute inset-x-3 top-[13.5rem] z-20 flex justify-center lg:inset-x-auto lg:left-1/2 lg:top-[7.75rem] lg:w-[min(22rem,calc(100%-44rem))] lg:-translate-x-1/2 xl:w-[28rem]">
-        <div className="pointer-events-auto w-full max-w-xl lg:max-w-none">
+      <div className="pointer-events-none absolute left-1/2 top-[7.75rem] z-20 hidden w-[min(22rem,calc(100%-44rem))] -translate-x-1/2 lg:block xl:w-[28rem]">
+        <div className="pointer-events-auto">
           <StreetCard game={game} en={en} reaction={reaction} />
         </div>
       </div>
@@ -218,10 +218,14 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
         <Dashboard game={game} en={en} />
       </aside>
 
-      {/* Phones and tablets: one bottom sheet with a switcher. */}
-      <section className="absolute inset-x-0 bottom-0 z-10 lg:hidden">
-        <div className="mx-2 mb-8 vic-panel">
-          <div className="flex gap-1 p-1.5">
+      {/* Phones and tablets: the street sits above the sheet, in the flow, so it cannot cover the switcher. */}
+      <section className="absolute inset-x-0 bottom-0 z-20 flex max-h-[calc(100dvh-7.25rem)] flex-col overflow-hidden lg:hidden">
+        <div className="mx-2 mb-8 flex min-h-0 flex-1 flex-col gap-1.5">
+          <div className="shrink-0">
+            <StreetCard game={game} en={en} reaction={reaction} />
+          </div>
+          <div className="vic-panel flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 gap-1 p-1.5">
             {(
               [
                 ["desk", en ? "Desk" : "决策台"],
@@ -240,8 +244,9 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
             ))}
           </div>
           {sheet ? (
-            <div className="max-h-[42dvh] overflow-y-auto px-3 pb-3">{sheet === "desk" ? <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} /> : <Dashboard game={game} en={en} />}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{sheet === "desk" ? <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} /> : <Dashboard game={game} en={en} />}</div>
           ) : null}
+          </div>
         </div>
       </section>
 
