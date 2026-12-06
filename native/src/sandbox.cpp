@@ -1,0 +1,310 @@
+#include "leostreet/engine.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace {
+
+constexpr double kWeek = 1.0 / 52.0;
+constexpr double kPi = 3.141592653589793;
+constexpr int kCountries = 6;
+
+enum Country { Velden, Lion, Nordlan, Dawei, Serein, Ramona };
+
+struct Profile {
+  double weight;
+  double pi_star;
+  double r_star;
+  double u_star;
+  double g_star;
+  double openness;
+  double passthrough;
+  double rrr_base;
+  double deficit_norm;
+};
+
+struct Macro {
+  double rate = 0;
+  double rrr = 0;
+  double qe = 0;
+  double qe_pace = 0;
+  double pi = 0;
+  double pi_e = 0;
+  double gap = 0;
+  double u = 0;
+  double growth = 0;
+  double fx = 100;
+  double fx_yoy = 0;
+  double reserves = 0;
+  double debt = 0;
+  double deficit = 0;
+  double credit = 6;
+  double bubble = 0;
+  double bank = 0;
+  double equity = 100;
+  double trust = 0;
+  double stance = 0;
+  double demand = 0;
+  double supply = 0;
+};
+
+struct Game {
+  Country player = Lion;
+  uint32_t rng = 1;
+  int week = 0;
+  double points = 40;
+  double approval = 60;
+  double pressure = 35;
+  double loss = 0;
+  int low_approval_weeks = 0;
+  bool capital_controls = false;
+  std::array<Macro, kCountries> countries{};
+  std::vector<double> rate_log;
+};
+
+constexpr std::array<Profile, kCountries> kProfiles{{
+    {0.8, 2, 1, 4.5, 1.8, 0.55, 0.12, 3, 1},
+    {2.4, 2, 1.5, 5, 2.2, 0.35, 0.15, 5, 3},
+    {0.7, 2, 1.2, 5.5, 1.9, 0.6, 0.2, 4, 2},
+    {1.8, 2, 1.3, 5, 2, 0.5, 0.12, 4, 3},
+    {0.5, 2, 1.5, 7, 1.4, 0.75, 0.3, 5, 4},
+    {0.9, 3, 2.5, 6.5, 3.8, 0.45, 0.35, 8, 4},
+}};
+
+double clamp(double v, double lo, double hi) { return std::min(hi, std::max(lo, v)); }
+
+double next_random(Game& g) {
+  return ls_rng_next(&g.rng);
+}
+
+double gauss(Game& g) {
+  const double u = std::max(1e-9, next_random(g));
+  return std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * kPi * next_random(g));
+}
+
+Macro initial_macro(Country id) {
+  struct Start {
+    double rate, pi, pi_e, gap, u, trust, debt, deficit, reserves, bubble, bank;
+  };
+  constexpr Start starts[kCountries] = {
+      {2.5, 2.3, 2.1, 0.3, 4.4, 78, 45, 1, 18, 0.2, 0.95},
+      {2.5, 3.4, 2.8, 1.4, 4.4, 60, 72, 3.5, 10, 0.45, 0.85},
+      {1.75, 0.4, 1.2, -2.4, 7.2, 62, 40, 3, 22, 0.1, 0.9},
+      {1.5, 2.4, 2.2, 1, 4.6, 58, 88, 4, 8, 0.62, 0.7},
+      {3.5, 4.2, 3.8, -0.8, 8.4, 44, 122, 5, 6, 0.3, 0.72},
+      {13.5, 11.5, 10.5, 0.5, 6.2, 28, 58, 5, 7, 0.35, 0.74},
+  };
+  const Profile& p = kProfiles[id];
+  const Start& s = starts[id];
+  Macro m;
+  m.rate = s.rate;
+  m.rrr = p.rrr_base;
+  m.pi = s.pi;
+  m.pi_e = s.pi_e;
+  m.gap = s.gap;
+  m.u = s.u;
+  m.growth = p.g_star;
+  m.reserves = s.reserves;
+  m.debt = s.debt;
+  m.deficit = s.deficit;
+  m.bubble = s.bubble;
+  m.bank = s.bank;
+  m.trust = s.trust;
+  m.stance = s.rate - s.pi_e - p.r_star;
+  return m;
+}
+
+struct World {
+  double rate, pi, gap;
+};
+
+World world_of(const Game& g, int except) {
+  double w = 0;
+  World acc{0, 0, 0};
+  for (int id = 0; id < kCountries; ++id) {
+    if (id == except) continue;
+    const double k = kProfiles[id].weight;
+    acc.rate += g.countries[id].rate * k;
+    acc.pi += g.countries[id].pi * k;
+    acc.gap += g.countries[id].gap * k;
+    w += k;
+  }
+  return {acc.rate / w, acc.pi / w, acc.gap / w};
+}
+
+double risk_premium(const Game& g, int id) {
+  const Macro& m = g.countries[id];
+  double r = std::max(0.0, (m.debt - 90.0) / 40.0) + ((100.0 - m.trust) / 100.0) * 0.9 +
+             (m.reserves < 5.0 ? (5.0 - m.reserves) * 0.25 : 0.0) +
+             (m.bank < 0.6 ? (0.6 - m.bank) * 3.0 : 0.0);
+  if (id == static_cast<int>(g.player) && g.capital_controls) r *= 0.5;
+  return std::max(0.0, r);
+}
+
+void step_country(Game& g, int id, World world) {
+  const Profile& p = kProfiles[id];
+  Macro& m = g.countries[id];
+  const bool mine = id == static_cast<int>(g.player);
+  const double risk = risk_premium(g, id);
+
+  m.demand = m.demand * 0.97 + gauss(g) * 0.12;
+  m.supply = m.supply * 0.95 + gauss(g) * 0.05;
+
+  double ease = m.qe * 0.06;
+  const double rrr_tight = (m.rrr - p.rrr_base) * 0.15;
+  const double target = m.rate - m.pi_e - p.r_star - ease + rrr_tight + risk * 0.4;
+  m.stance += (target - m.stance) * kWeek * 2.2;
+
+  const double fiscal = (m.deficit - p.deficit_norm) * 0.3;
+  const double external = p.openness * (0.5 * world.gap - 0.05 * (m.fx - 100.0));
+  const double wealth = ((m.equity - 100.0) / 100.0) * 0.6;
+  const double bank_drag = m.bank < 0.6 ? (0.6 - m.bank) * 8.0 : 0.0;
+  const double controls = mine && g.capital_controls ? 0.3 : 0.0;
+  const double before = m.gap;
+  m.gap += kWeek * (-0.9 * m.gap - 1.1 * m.stance + fiscal + external + wealth + m.demand * 3.0 -
+                    bank_drag - controls);
+  m.gap = clamp(m.gap, -15.0, 10.0);
+  m.growth += (p.g_star + (m.gap - before) / kWeek - m.growth) * kWeek * 6.0;
+
+  const double imported = clamp(-m.fx_yoy * p.passthrough, -3.0, 6.0);
+  const double pi_target = m.pi_e + 0.35 * m.gap + imported + m.supply * 4.0;
+  m.pi += (pi_target - m.pi) * kWeek * 1.4;
+  const double anchor = (m.trust / 100.0) * 0.9;
+  m.pi_e += (anchor * p.pi_star + (1.0 - anchor) * m.pi - m.pi_e) * kWeek * 1.1;
+  m.u += (p.u_star - 0.45 * m.gap - m.u) * kWeek * 3.0;
+  m.u = clamp(m.u, 1.0, 35.0);
+
+  const double real_diff = m.rate - m.pi - (world.rate - world.pi);
+  const double fx_target = 100.0 * (1.0 + 0.04 * real_diff - 0.07 * risk - 0.01 * (m.pi - world.pi));
+  const double vol = (mine && g.capital_controls ? 0.4 : 1.0) * (0.6 + risk * 0.4);
+  const double fx_before = m.fx;
+  m.fx += (fx_target - m.fx) * kWeek * 3.0 + gauss(g) * vol * 0.12;
+  m.fx = clamp(m.fx, 20.0, 250.0);
+  const double weekly_pct = fx_before > 0.0 ? ((m.fx - fx_before) / fx_before) * 100.0 : 0.0;
+  m.fx_yoy += (weekly_pct * 52.0 - m.fx_yoy) * kWeek * 2.0;
+  m.reserves += kWeek * (-0.3 * p.openness * m.gap);
+  m.reserves = std::max(0.0, m.reserves);
+
+  const double credit_target = 6.0 - 3.0 * m.stance + 2.0 * m.bubble - rrr_tight * 4.0;
+  m.credit += (credit_target - m.credit) * kWeek * 2.0;
+  m.bubble += kWeek * (0.12 * ((m.credit - 6.0) / 6.0) - 0.25 * m.bubble * std::max(0.0, m.stance) * 0.5 -
+                       0.04 * m.bubble);
+  m.bubble = clamp(m.bubble, 0.0, 1.0);
+  const double equity_target = 100.0 * (1.0 + m.bubble * 0.6 + m.gap * 0.03 - m.stance * 0.05);
+  m.equity += (equity_target - m.equity) * kWeek * 4.0 + gauss(g) * 0.8;
+  m.equity = std::max(10.0, m.equity);
+  m.bank += kWeek * 0.25 * (1.0 - m.bank);
+  if (mine && g.rate_log.size() > 26) {
+    const double climb = m.rate - g.rate_log[g.rate_log.size() - 27];
+    if (climb > 2.0) m.bank -= kWeek * (climb - 2.0) * 0.15;
+  }
+  m.bank = clamp(m.bank, 0.05, 1.0);
+
+  m.deficit += (p.deficit_norm - 0.5 * m.gap - m.deficit) * kWeek * 1.5;
+  m.debt += kWeek * (m.deficit + (m.debt * (m.rate + risk - m.pi - m.growth)) / 100.0);
+  m.debt = clamp(m.debt, 0.0, 400.0);
+  m.qe = std::max(0.0, m.qe + m.qe_pace * kWeek);
+  if (m.qe == 0.0 && m.qe_pace < 0.0) m.qe_pace = 0.0;
+
+  if (mine) {
+    const double trust_target =
+        45.0 + 30.0 * (1.0 - std::min(1.0, std::abs(m.pi_e - p.pi_star) / 3.0)) +
+        15.0 * (1.0 - std::min(1.0, std::abs(m.pi - p.pi_star) / 4.0));
+    m.trust += (trust_target - m.trust) * kWeek * 0.8;
+    m.trust = clamp(m.trust, 0.0, 100.0);
+  } else {
+    m.trust += (55.0 + 25.0 * (1.0 - std::min(1.0, std::abs(m.pi - p.pi_star) / 4.0)) - m.trust) * kWeek * 0.5;
+  }
+}
+
+void burst(Game& g, int id) {
+  Macro& m = g.countries[id];
+  m.bank -= 0.35 * m.bubble;
+  m.equity *= 1.0 - 0.35 * m.bubble;
+  m.demand -= 0.4 * m.bubble;
+  m.bubble *= 0.3;
+}
+
+void ai_policy(Game& g, int id) {
+  const Profile& p = kProfiles[id];
+  Macro& m = g.countries[id];
+  if (g.week % 6 == 0) {
+    const double taylor = p.r_star + m.pi + 0.5 * (m.pi - p.pi_star) + 0.5 * m.gap;
+    const double move = clamp(std::floor(((taylor - m.rate) * 4.0) + 0.5) / 4.0, -0.5, 0.5);
+    m.rate = clamp(m.rate + move, 0.0, 30.0);
+    m.qe_pace = m.rate <= 0.25 && m.pi < p.pi_star - 1.0 ? 3.0 : m.qe > 0.0 && m.pi > p.pi_star ? -2.0 : 0.0;
+  }
+  if (m.bank < 0.45) {
+    m.bank += 0.25;
+    m.debt += 3.0;
+  }
+  if (m.bubble > 0.55 && m.stance > 0.3 && next_random(g) < 0.015) burst(g, id);
+}
+
+void politics(Game& g) {
+  const Profile& p = kProfiles[g.player];
+  Macro& m = g.countries[g.player];
+  const bool election_year = (g.week / 52) % 4 == 3;
+  const double approval_target = 72.0 - 6.0 * std::abs(m.pi - p.pi_star) - 5.0 * std::max(0.0, m.u - p.u_star) -
+                                 (m.bank < 0.5 ? 10.0 : 0.0) - (m.growth < 0.0 ? 6.0 : 0.0);
+  g.approval += (clamp(approval_target, 0.0, 100.0) - g.approval) * kWeek * 3.0;
+  double pressure_target = 28.0 + 8.0 * std::max(0.0, m.u - p.u_star) +
+                           6.0 * std::max(0.0, m.rate - (p.r_star + p.pi_star)) + (election_year ? 15.0 : 0.0) +
+                           std::max(0.0, m.debt - 90.0) * 0.2;
+  g.pressure += (clamp(pressure_target, 0.0, 100.0) - g.pressure) * kWeek * 3.0;
+  g.points += 0.6 + (m.trust / 100.0) * 0.8;
+  g.points = std::min(999.0, g.points);
+  g.low_approval_weeks = g.approval < 20.0 && g.pressure > 80.0 ? g.low_approval_weeks + 1 : 0;
+}
+
+Game create_game(Country player, uint32_t seed) {
+  Game g;
+  g.player = player;
+  g.rng = seed == 0 ? 1u : seed;
+  for (int id = 0; id < kCountries; ++id) g.countries[id] = initial_macro(static_cast<Country>(id));
+  g.rate_log.push_back(g.countries[player].rate);
+  return g;
+}
+
+bool step_week(Game& g) {
+  if (g.week + 1 >= 4) return false;
+  g.week += 1;
+  for (int id = 0; id < kCountries; ++id) step_country(g, id, world_of(g, id));
+  for (int id = 0; id < kCountries; ++id) {
+    if (id != static_cast<int>(g.player)) ai_policy(g, id);
+  }
+  politics(g);
+  Macro& m = g.countries[g.player];
+  const Profile& p = kProfiles[g.player];
+  g.rate_log.push_back(m.rate);
+  if (g.rate_log.size() > 60) g.rate_log.erase(g.rate_log.begin());
+  g.loss += std::pow(m.pi - p.pi_star, 2.0) + 0.5 * std::pow(m.u - p.u_star, 2.0);
+  if (m.bubble > 0.55 && m.stance > 0.3 && next_random(g) < 0.015) burst(g, static_cast<int>(g.player));
+  return true;
+}
+
+}  // namespace
+
+int ls_sandbox_preview(int player, uint32_t seed, int weeks, LsWeekSnap* out) {
+  if (player < 0 || player >= kCountries || weeks < 1 || weeks > 3 || out == nullptr) return -1;
+  Game g = create_game(static_cast<Country>(player), seed);
+  for (int i = 0; i < weeks; ++i) {
+    if (!step_week(g)) return -1;
+  }
+  const Macro& m = g.countries[player];
+  out->week = g.week;
+  out->rng = g.rng;
+  out->rate = m.rate;
+  out->pi = m.pi;
+  out->fx = m.fx;
+  out->u = m.u;
+  out->gap = m.gap;
+  out->trust = m.trust;
+  out->loss = g.loss;
+  out->points = g.points;
+  out->approval = g.approval;
+  return 0;
+}
