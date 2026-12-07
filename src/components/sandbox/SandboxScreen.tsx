@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Pause, Play } from "lucide-react";
 import { WorldMap } from "@/components/world/WorldMap";
 import { sfxClick, unlockAudio } from "@/lib/game/audio";
@@ -18,6 +18,9 @@ import { FocusTree } from "./FocusTree";
 import { layerTint, type Layer } from "./layers";
 import { PolicyDesk } from "./PolicyDesk";
 import { pct, tx } from "./format";
+import { StreetCard } from "./StreetCard";
+import { streetOnRate } from "@/lib/sandbox/street";
+import type { Txt } from "@/lib/sandbox/types";
 
 /** Sandbox entry: resume a saved term, or choose a country and take office. */
 export function SandboxScreen({ onBack }: { onBack: () => void }) {
@@ -96,6 +99,20 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
   const [selected, setSelected] = useState<WorldProvince | null>(null);
   const [sheet, setSheet] = useState<"desk" | "economy" | null>("desk");
   const [tree, setTree] = useState(false);
+  const [reaction, setReaction] = useState<Txt | null>(null);
+  const rateSeen = useRef(game.countries[game.player].rate);
+  useEffect(() => {
+    const rate = game.countries[game.player].rate;
+    const delta = rate - rateSeen.current;
+    rateSeen.current = rate;
+    if (Math.abs(delta) < 0.001) return;
+    setReaction(streetOnRate(delta));
+  }, [game]);
+  useEffect(() => {
+    if (!reaction) return;
+    const id = window.setTimeout(() => setReaction(null), 5200);
+    return () => window.clearTimeout(id);
+  }, [reaction]);
   useClock(speed);
 
   // Recolour when the week, the layer, or the player changes. Inflation and
@@ -187,6 +204,12 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
         </div>
       </header>
 
+      <div className="pointer-events-none absolute left-1/2 top-[7.75rem] z-20 hidden w-[min(22rem,calc(100%-44rem))] -translate-x-1/2 lg:block xl:w-[28rem]">
+        <div className="pointer-events-auto">
+          <StreetCard game={game} en={en} reaction={reaction} />
+        </div>
+      </div>
+
       {/* Desktop: desk on the left, dashboard on the right. */}
       <aside className="vic-panel absolute bottom-9 left-3 top-[7.5rem] z-10 hidden w-80 overflow-y-auto p-3 lg:block" aria-label={en ? "Policy desk" : "央行决策台"}>
         <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} />
@@ -195,10 +218,14 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
         <Dashboard game={game} en={en} />
       </aside>
 
-      {/* Phones and tablets: one bottom sheet with a switcher. */}
-      <section className="absolute inset-x-0 bottom-0 z-10 lg:hidden">
-        <div className="mx-2 mb-8 vic-panel">
-          <div className="flex gap-1 p-1.5">
+      {/* Phones and tablets: the street sits above the sheet, in the flow, so it cannot cover the switcher. */}
+      <section className="absolute inset-x-0 bottom-0 z-20 flex max-h-[calc(100dvh-7.25rem)] flex-col overflow-hidden lg:hidden">
+        <div className="mx-2 mb-8 flex min-h-0 flex-1 flex-col gap-1.5">
+          <div className="shrink-0">
+            <StreetCard game={game} en={en} reaction={reaction} />
+          </div>
+          <div className="vic-panel flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 gap-1 p-1.5">
             {(
               [
                 ["desk", en ? "Desk" : "决策台"],
@@ -217,15 +244,16 @@ function GameView({ game, onBack }: { game: SandboxGame; onBack: () => void }) {
             ))}
           </div>
           {sheet ? (
-            <div className="max-h-[42dvh] overflow-y-auto px-3 pb-3">{sheet === "desk" ? <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} /> : <Dashboard game={game} en={en} />}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">{sheet === "desk" ? <PolicyDesk game={game} en={en} onOpenTree={() => setTree(true)} /> : <Dashboard game={game} en={en} />}</div>
           ) : null}
+          </div>
         </div>
       </section>
 
       {selected ? <ProvinceCard game={game} province={selected} en={en} onClose={() => setSelected(null)} /> : null}
 
       {toast ? (
-        <div key={toast.id} className="pointer-events-none absolute inset-x-0 top-28 z-30 flex justify-center px-3">
+        <div key={toast.id} className="pointer-events-none absolute inset-x-0 bottom-12 z-30 flex justify-center px-3">
           <p className="rounded-[3px] border border-down bg-surface px-3 py-2 text-sm font-semibold text-down shadow-[var(--shadow-border)]">{tx(toast.text, en)}</p>
         </div>
       ) : null}
