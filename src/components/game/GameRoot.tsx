@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { preloadEngine } from "@/lib/engine/browser";
 import { accruedPlaySeconds, addPlaySeconds, recordSession } from "@/lib/game/honor";
 import { bootLang } from "@/lib/i18n";
 import { readProfile, writeProfile, type Profile } from "@/lib/profile";
@@ -17,14 +18,20 @@ import { ProfileScreen } from "./ProfileScreen";
 
 export function GameRoot() {
   const [appearance, setAppearance] = useState("naval");
+  const [engine, setEngine] = useState<"ts" | "cpp">("ts");
   useEffect(() => {
     const update = () => setAppearance(readAppearance());
     update();
     window.addEventListener("leo-street-appearance", update);
     return () => window.removeEventListener("leo-street-appearance", update);
   }, []);
+  useEffect(() => {
+    void preloadEngine().then((ok) => {
+      if (ok) setEngine("cpp");
+    });
+  }, []);
   return (
-    <div className="strategy-app" data-appearance={appearance}>
+    <div className="strategy-app" data-appearance={appearance} data-engine={engine}>
       <GameContent />
     </div>
   );

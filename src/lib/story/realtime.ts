@@ -1,3 +1,4 @@
+import { engineHooks } from "../engine/hooks.ts";
 import { clamp, seededDraw } from "../game/math.ts";
 import { lengthOf } from "./lengths.ts";
 import { usableReserves } from "./scenarios.ts";
@@ -17,6 +18,8 @@ export function decisionSeconds(run: StoryRun) { return lengthOf(run.length).min
 export const RESUME_CATCHUP_MAX_SECONDS = 15 * 60;
 
 export function resumeCatchUpSeconds(savedAt: number, now: number, paused: boolean): number {
+  const via = engineHooks();
+  if (via) return via.resumeSeconds(savedAt, now, paused);
   if (paused) return 0;
   const gap = (now - savedAt) / 1000;
   if (!Number.isFinite(gap) || gap <= 0) return 0;
