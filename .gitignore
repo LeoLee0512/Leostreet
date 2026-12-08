@@ -35,3 +35,6 @@ release/*.zip
 
 # Blender review renders and intermediate textures (blender/world_map.py)
 blender/out/
+
+# Native engine build tree. The browser build is public/engine/leostreet.wasm.
+native/build/

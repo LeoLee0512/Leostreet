@@ -1,3 +1,4 @@
+import { engineHooks } from "../engine/hooks.ts";
 import { COUNTRY_ORDER, PROFILES, initialMacro } from "./countries.ts";
 import { FOCUS_BY_ID, focusAvailable } from "./focus.ts";
 import { EVENTS, eventFor } from "./events/index.ts";
@@ -44,6 +45,8 @@ export const FX_MAX = 250;
  * nothing — otherwise leaving the page fast-forwards the whole term.
  */
 export function sandboxFrameMs(elapsedMs: number, perWeekMs: number, hidden: boolean): number {
+  const via = engineHooks();
+  if (via) return via.frameMs(elapsedMs, perWeekMs, hidden);
   if (hidden || !(perWeekMs > 0) || !(elapsedMs > 0)) return 0;
   if (elapsedMs > perWeekMs * 2) return 0;
   return elapsedMs;
@@ -441,8 +444,16 @@ export function act(prev: SandboxGame, a: Action): ActResult {
         m.fx = clamp(m.fx + 1.6, FX_MIN, FX_MAX);
       } else {
         if (m.fx <= FX_MIN) return fail(prev, "汇率已经落到下限。", "The exchange rate is at its floor.");
-        m.reserves += 1;
-        m.fx = clamp(m.fx - 1.6, FX_MIN, FX_MAX);
+        const via = engineHooks();
+        if (via) {
+          const sold = via.fxSell(m.fx);
+          if (sold.refused) return fail(prev, "汇率已经落到下限。", "The exchange rate is at its floor.");
+          m.reserves += 1;
+          m.fx = sold.fx;
+        } else {
+          m.reserves += 1;
+          m.fx = clamp(m.fx - 1.6, FX_MIN, FX_MAX);
+        }
       }
       return { game: g, ok: true };
     }

@@ -69,7 +69,7 @@
 
 这些选择按「引擎先对齐，壳和建模不动」定下来：
 
-1. **调用方式。** 引擎是 C++20 静态库，对外是 `native/include/leostreet/engine.h` 里的 C 接口。现在不接 Node，也不另起进程。界面以后按这个头文件调用。
+1. **调用方式。** 引擎是 C++20 静态库，对外是 `native/include/leostreet/engine.h` 里的 C 接口。网页不接 Node 原生模块，也不另起进程。浏览器加载 `public/engine/leostreet.wasm`（wasi-sdk 的 reactor 模块，由 `native/build-wasm.sh` 重编）。模块自检通过之后，沙盒的时间步长、剧情读档补时、以及抛售干预的汇率下限改走这个接口；自检失败就继续用原来的 TypeScript 公式。
 2. **内容格式。** 危机、国策、事件和省份以后用带版本号的 JSON。地图几何继续用 Blender 导出的模型，不进这份数据。
 3. **存档。** 这一版引擎只在内存里推进一局。文件仍由现在的壳写。旧的 WebView2 存档先不读。
 4. **系统。** 库本身不用窗口和系统接口，CMake 在 Linux 和 Windows 上都能编。这里已经用 g++ 编过并跑过测试。
@@ -91,13 +91,15 @@ cmake --build native/build
 ctest --test-dir native/build --output-on-failure
 ```
 
+这台镜像上的 `/usr/bin/c++` 是 clang，找不到 gcc 私有目录里的 `libstdc++`。CMake 在没有指定编译器时会改用 `g++`。浏览器侧的重编是 `native/build-wasm.sh`（需要 wasi-sdk 25）。
+
 对照测试仍以这些文件为准：`story.test.ts`、`economy.test.ts`、`realtime.test.ts`、`cabinet.test.ts`、`civic.test.ts`、`sandbox.test.ts`、`world.test.ts`、`disclaimer.test.ts`。同一组输入在两边不一致，就不能拆掉现在的 `src/lib` 公式。
 
 ## 接下来的顺序
 
 1. 随机数、沙盒到第 80 周（含事件和已完成国策的每周加成）和剧情的一步、六种终局已经对齐。数值仍以 TypeScript 测试为准。
 2. 从现有文案和 Blender 生成物导出引擎要读的数据。不改 `blender/world_map.py` 的工作方式。
-3. 让现在的界面在一场教学和沙盒的一周里改调引擎，画面仍是现在这套。按上面的接法，这一步要先定绑定，现在不接 Node，也不另起进程。
+3. 绑定已经定了：同一份 C 接口编成 wasm，壳在时间、补时和抛售干预上调用它。每周宏观还留在 TypeScript。`ls_sandbox_preview` 会把事件按不要求国策的选项自动答完，也不返回另外五国，地图着色和事件正文还不能交给它。下一步是一次只推一周、停在未回答的事件上，并把六国状态都交出来。
 4. 对齐之后，再让引擎接管存档文件，并决定 TypeScript 里的同一套公式还留不留。
 
 ## 明确不放进引擎的东西
